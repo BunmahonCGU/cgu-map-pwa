@@ -282,6 +282,15 @@ function selectHandoverTab(id) {
   renderHandover();
 }
 
+let shownTab = null; // the tab last scrolled into view in the tabs row
+
+// Fade the right edge of the tabs row while more tabs are hidden there.
+function markMoreTabs() {
+  const el = handoverTabsEl;
+  el.classList.toggle("more", el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+}
+handoverTabsEl.addEventListener("scroll", markMoreTabs, { passive: true });
+
 function renderHandover() {
   const { tabs, notes } = handoverView();
   const inReplay = !!handover.replay;
@@ -289,8 +298,18 @@ function renderHandover() {
   const tab = tabs.find(t => t.id === handover.selected);
   const admin = isAdminNow();
 
-  // Tabs row
+  // Tabs row: one swipeable line (V2.30). Keep its scroll place across the
+  // 15 s refresh, and bring the selected tab into view when it changes.
+  const tabsScroll = handoverTabsEl.scrollLeft;
   handoverTabsEl.innerHTML = "";
+  if (!inReplay) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "handover-tab add";
+    add.textContent = "+ Casualty";
+    add.addEventListener("click", addHandoverTab);
+    handoverTabsEl.appendChild(add);
+  }
   tabs.forEach(t => {
     const b = document.createElement("button");
     b.type = "button";
@@ -301,14 +320,19 @@ function renderHandover() {
     b.addEventListener("click", () => selectHandoverTab(t.id));
     handoverTabsEl.appendChild(b);
   });
-  if (!inReplay) {
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "handover-tab add";
-    add.textContent = "+ Casualty";
-    add.addEventListener("click", addHandoverTab);
-    handoverTabsEl.appendChild(add);
+  handoverTabsEl.scrollLeft = tabsScroll;
+  if (handover.selected !== shownTab) {
+    shownTab = handover.selected;
+    const sel = handoverTabsEl.querySelector(".handover-tab.selected");
+    const add = handoverTabsEl.querySelector(".handover-tab.add");
+    if (sel) {
+      const left = sel.offsetLeft - (add ? add.offsetWidth + 8 : 0);
+      const right = sel.offsetLeft + sel.offsetWidth - handoverTabsEl.clientWidth;
+      if (handoverTabsEl.scrollLeft > left) handoverTabsEl.scrollLeft = left;
+      else if (handoverTabsEl.scrollLeft < right) handoverTabsEl.scrollLeft = right;
+    }
   }
+  markMoreTabs();
 
   // The text box follows the selected tab, keeping each tab's draft.
   const newComposerTab = !inReplay && tab ? tab.id : null;

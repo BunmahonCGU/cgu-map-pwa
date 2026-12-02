@@ -327,6 +327,7 @@ const checkCards = (() => {
     }
     statusEl.textContent = "";
     refreshBoxes();
+    markJump();
     return doc;
   }
 
@@ -348,6 +349,56 @@ const checkCards = (() => {
       }
     }
   }
+
+  // ---- Jump links (V2.30) ----
+  // Each button goes to the top of its card's page; the button for the
+  // card in view lights up as you scroll.
+  const jumpBtns = Array.from(document.querySelectorAll("#checkcards-jump button"));
+
+  // How much of the top of the cards the Handover panel covers, so a jump
+  // lands the card's heading just below the panel, where it can be seen.
+  function coveredTop() {
+    const panel = document.getElementById("handover-panel");
+    if (!panel || panel.classList.contains("hidden")) return 0;
+    const covered = panel.getBoundingClientRect().bottom - pagesEl.getBoundingClientRect().top;
+    return Math.max(0, Math.min(covered, pagesEl.clientHeight / 2));
+  }
+
+  function currentPage() {
+    const y = pagesEl.scrollTop + coveredTop() + 60;
+    let n = 0;
+    for (let i = 0; i < pages.length; i++) {
+      if (pages[i].wrap.offsetTop <= y) n = i + 1; else break;
+    }
+    return n;
+  }
+
+  function markJump() {
+    const n = currentPage();
+    jumpBtns.forEach(b => b.classList.toggle("on", b.dataset.pages.split(",").map(Number).includes(n)));
+  }
+
+  function jumpTo(pageNo) {
+    const p = pages[pageNo - 1];
+    if (!p) return;
+    const target = Math.max(0, p.wrap.offsetTop - coveredTop() - 8);
+    // A long jump goes straight to just short of the card, so the pages in
+    // between aren't all drawn on the way past, then glides the last bit.
+    const near = pagesEl.clientHeight;
+    if (Math.abs(target - pagesEl.scrollTop) > near) {
+      pagesEl.scrollTop = target + (target > pagesEl.scrollTop ? -near / 2 : near / 2);
+    }
+    pagesEl.scrollLeft = 0;
+    pagesEl.scrollTo({ top: target, left: 0, behavior: "smooth" });
+  }
+
+  jumpBtns.forEach(b => b.addEventListener("click", () => jumpTo(Number(b.dataset.page))));
+  let markQueued = false;
+  pagesEl.addEventListener("scroll", () => {
+    if (markQueued) return;
+    markQueued = true;
+    requestAnimationFrame(() => { markQueued = false; markJump(); });
+  }, { passive: true });
 
   zoomOutBtn.addEventListener("click", () => setZoom(zoomIndex - 1));
   zoomInBtn.addEventListener("click", () => setZoom(zoomIndex + 1));

@@ -657,7 +657,12 @@ body:not(.is-admin) .admin-only { display: none !important; }
 #handover-panel {
   position: fixed;
   top: calc(54px + env(safe-area-inset-top));
-  left: 8px; right: 8px;
+  left: 8px;
+  /* V2.30: narrower, so the check card jump links (#checkcards-jump) fit
+     on its right. The panel is drawn at 80%, so its on-screen width is
+     0.8 x this: the screen less 8px each side and the 80px link column. */
+  width: calc((100vw - 104px) / 0.8);
+  box-sizing: border-box;
   max-width: 480px;
   max-height: calc(100% - 140px);
   overflow-y: auto;
@@ -677,7 +682,19 @@ body:not(.is-admin) .admin-only { display: none !important; }
 }
 #handover-panel.hidden { display: none; }
 #handover-panel h3 { color: #b00000; }
-#handover-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+/* V2.30: one row that swipes left/right; "+ Casualty" stays pinned at the left. */
+#handover-tabs {
+  display: flex; flex-wrap: nowrap; gap: 4px; margin-bottom: 6px;
+  overflow-x: auto; overflow-y: hidden; touch-action: pan-x;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+#handover-tabs::-webkit-scrollbar { display: none; }
+#handover-tabs.more {
+  -webkit-mask-image: linear-gradient(to right, #000 80%, transparent);
+  mask-image: linear-gradient(to right, #000 80%, transparent);
+}
+#handover-tabs .handover-tab { flex: 0 0 auto; white-space: nowrap; }
+#handover-tabs .handover-tab.add { position: sticky; left: 0; z-index: 1; background: white; box-shadow: 4px 0 4px -2px rgba(255,255,255,0.97); }
 .handover-tab {
   border: 1px solid #d00000; background: white; color: #b00000;
   border-radius: 4px; padding: 4px 8px; font-size: 13px; line-height: 1.2;
@@ -776,6 +793,19 @@ body.replaying #handover-compose { display: none; }
   background: rgba(0,0,0,0.7); color: white; font-size: 24px; line-height: 1;
 }
 #checkcards-zoom button:disabled { opacity: 0.35; }
+/* V2.30: jump links to the main cards, right of the Handover panel. */
+#checkcards-jump {
+  position: absolute; top: 0; right: 6px; width: 80px;
+  display: flex; flex-direction: column; gap: 5px; z-index: 2;
+}
+#checkcards-jump button {
+  height: 40px; padding: 0 2px; border: 2px solid #d00000; border-radius: 6px;
+  background: white; color: #b00000; font-weight: 700; font-size: 11px;
+  letter-spacing: -0.3px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+  touch-action: manipulation;
+}
+#checkcards-jump button.on { background: #d00000; color: white; }
+#checkcards-jump button:disabled { opacity: 0.5; }
 
 /* CHECK CARD BOXES (V2.25): tappable fill-in boxes over the PDF
    (js/cardfields.js, js/checkcards.js). --pw = the page's width. */
@@ -1038,6 +1068,14 @@ body.replaying #handover-compose { display: none; }
 <!-- IRCG TREATMENT CHECK CARDS (opens behind the Handover Notes panel; js/checkcards.js) -->
 <div id="checkcards-viewer" class="hidden">
   <div id="checkcards-pages"><div id="checkcards-status"></div></div>
+  <div id="checkcards-jump">
+    <button type="button" data-page="2" data-pages="2,3">Initial</button>
+    <button type="button" data-page="4" data-pages="4">S.A.M.P.L.E.</button>
+    <button type="button" data-page="6" data-pages="6">Monitoring</button>
+    <button type="button" data-page="35" data-pages="35">Notes</button>
+    <button type="button" data-page="37" data-pages="37">Medicine</button>
+    <button type="button" data-page="38" data-pages="38">N.A.T.M.I.S.T.</button>
+  </div>
   <div id="checkcards-banner" class="none"></div>
   <div id="checkcards-zoom">
     <button type="button" id="checkcards-zoom-out" aria-label="Zoom out">−</button>
@@ -1305,13 +1343,13 @@ body.replaying #handover-compose { display: none; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/OverlappingMarkerSpiderfier-Leaflet/0.2.6/oms.min.js"></script>
 
-     <script src="js/map.js?v=45" defer></script>
+     <script src="js/map.js?v=46" defer></script>
      <script src="js/replay.js?v=7" defer></script>
      <script src="js/vendor/qrcode.js?v=1" defer></script>
      <script src="js/devices.js?v=5" defer></script>
      <script src="js/cardfields.js?v=3" defer></script>
-     <script src="js/checkcards.js?v=4" defer></script>
-     <script src="js/handover.js?v=6" defer></script>
+     <script src="js/checkcards.js?v=5" defer></script>
+     <script src="js/handover.js?v=7" defer></script>
     
     <!-- Register Service Worker -->
     <script>
