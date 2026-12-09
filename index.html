@@ -378,7 +378,9 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 10000;
+  /* V2.31: above the check cards viewer and Handover panel (both 10000,
+     later in the page), so the replay controls are never hidden. */
+  z-index: 10001;
   background: #00203f;
   color: white;
   padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
@@ -450,6 +452,19 @@ body.replaying #menu-replay { display: none; }
   white-space: nowrap;
 }
 #admin-badge.hidden { display: none; }
+/* V2.31: shows while this phone isn't sending its location */
+#share-chip {
+  flex: none;
+  padding: 6px 6px;
+  border: none;
+  border-radius: 4px;
+  background: #c0392b;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#share-chip.hidden { display: none; }
 .menu-btn {
   width: 100%;
   padding: 6px 4px;
@@ -491,6 +506,11 @@ body.replaying #menu-replay { display: none; }
 }
 #wakelock-status { font-size: 11px; margin: -2px 0 2px 22px; }
 #app-version { color: #b8c7d6; font-size: 11px; font-weight: 600; padding: 0 2px; }
+/* V2.31: test site only (js/map.js adds body.test-site off bunmahoncgu.github.io) */
+body.test-site #app-version::before {
+  content: "TEST"; display: block; background: #f1c40f; color: black;
+  border-radius: 3px; padding: 0 3px; margin-bottom: 1px; text-align: center;
+}
 
 /* Leaflet's top controls sit below the menu bar */
 .leaflet-top { top: calc(44px + env(safe-area-inset-top)); }
@@ -528,6 +548,12 @@ body.replaying #menu-replay { display: none; }
 #enrol-box.expired #enrol-cancel { display: none; }
 #enrol-cancel { margin-top: 6px; }
 #devices-list { list-style: none; padding: 0; margin: 6px 0; }
+#devices-tools { display: flex; gap: 6px; }
+#devices-tools input { flex: 1; }
+#devices-tools select { width: auto; flex: none; }
+#devices-removed { list-style: none; padding: 0; margin: 4px 0; }
+#devices-removed li { border-bottom: 1px solid #eee; padding: 4px 0; }
+#devices-removed-head.hidden { display: none; }
 .device-row { border-bottom: 1px solid #ddd; padding: 6px 0; }
 .device-detail { font-size: 12px; color: #555; margin: 2px 0 4px; }
 .device-row.state-expired strong, .device-row.state-terminated strong { color: #888; }
@@ -587,6 +613,7 @@ body.replaying #menu-replay { display: none; }
 #profile-panel input,
 #profile-panel select { width: 100%; box-sizing: border-box; margin-top: 3px; padding: 5px; }
 #pin-dialog { z-index: 10011; top: 30%; left: 50%; transform: translateX(-50%); }
+#share-dialog { z-index: 10010; top: 30%; left: 50%; transform: translateX(-50%); width: 260px; }
 #team-dialog { z-index: 10010; top: 30%; left: 50%; transform: translateX(-50%); width: 220px; }
 #team-dialog select { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 8px; padding: 6px; font-size: 16px; }
 #pin-dialog input { display: block; width: 150px; box-sizing: border-box; margin: 6px 0 8px; padding: 6px; font-size: 16px; }
@@ -793,6 +820,9 @@ body.replaying #handover-compose { display: none; }
   background: rgba(0,0,0,0.7); color: white; font-size: 24px; line-height: 1;
 }
 #checkcards-zoom button:disabled { opacity: 0.35; }
+/* V2.31: during replay, keep the zoom buttons and the last page above the replay bar. */
+body.replaying #checkcards-zoom { bottom: calc(130px + env(safe-area-inset-bottom)); }
+body.replaying #checkcards-pages { padding-bottom: 190px; }
 /* V2.30: jump links to the main cards, right of the Handover panel. */
 #checkcards-jump {
   position: absolute; top: 0; right: 6px; width: 80px;
@@ -916,6 +946,7 @@ body.replaying #handover-compose { display: none; }
           <button type="button" id="menu-devices">📱 Devices</button>
         </div>
       </div>
+      <button type="button" id="share-chip" class="hidden" title="This phone isn't sending its location. Tap for details."></button>
       <button type="button" id="admin-badge" class="hidden" title="Admin unlocked. Tap to lock now."></button>
       <span id="app-version"></span>
     </nav>
@@ -958,6 +989,16 @@ body.replaying #handover-compose { display: none; }
         <button type="button" id="team-dialog-cancel">Cancel</button>
       </div>
     </form>
+
+    <!-- V2.31: asked after sign-in, and from the 📍 Off chip (js/map.js) -->
+    <div id="share-dialog" class="menu-dialog hidden">
+      <div style="font-weight:600; font-size:15px; margin-bottom:6px;">Share your location?</div>
+      <div style="margin-bottom:10px;">Your team sees you in Active Users only while this is on. You can change it any time in Display → Share My Location.</div>
+      <div class="dialog-buttons">
+        <button type="button" id="share-dialog-yes" class="primary">Share location</button>
+        <button type="button" id="share-dialog-no">Not now</button>
+      </div>
+    </div>
 
     <!-- Historical replay controls (js/replay.js) -->
     <div id="replay-bar" class="hidden">
@@ -1170,7 +1211,18 @@ body.replaying #handover-compose { display: none; }
   <h3>Signed-in devices</h3>
   <p class="sheet-note">Each device stays signed in for 90 days from when it was last used.</p>
   <button id="devices-load-btn" type="button" class="sheet-btn">Refresh list</button>
+  <div id="devices-tools">
+    <input type="search" id="devices-search" placeholder="Search names" autocomplete="off">
+    <select id="devices-sort" aria-label="Sort devices">
+      <option value="lastSeen">Last used</option>
+      <option value="created">Joined</option>
+      <option value="name">Name</option>
+    </select>
+  </div>
+  <p id="devices-count" class="sheet-note"></p>
   <ul id="devices-list"></ul>
+  <h3 id="devices-removed-head" class="hidden">Removed (last 30 days)</h3>
+  <ul id="devices-removed"></ul>
 
   <button id="devices-close" type="button" class="sheet-close">Close</button>
 </div>
@@ -1343,10 +1395,10 @@ body.replaying #handover-compose { display: none; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/OverlappingMarkerSpiderfier-Leaflet/0.2.6/oms.min.js"></script>
 
-     <script src="js/map.js?v=46" defer></script>
+     <script src="js/map.js?v=47" defer></script>
      <script src="js/replay.js?v=7" defer></script>
      <script src="js/vendor/qrcode.js?v=1" defer></script>
-     <script src="js/devices.js?v=5" defer></script>
+     <script src="js/devices.js?v=6" defer></script>
      <script src="js/cardfields.js?v=3" defer></script>
      <script src="js/checkcards.js?v=5" defer></script>
      <script src="js/handover.js?v=7" defer></script>

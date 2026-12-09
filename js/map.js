@@ -7,9 +7,10 @@ document.addEventListener("DOMContentLoaded", () => { initMap(); });
 
 let tracking = true;
 let lastLocation = null;
+let gpsDenied = false;  // V2.31: the browser refused location permission
 let lastLocationAt = 0; // when lastLocation was last updated (ms)
 let map;
-const APP_VERSION = "V2.30";
+const APP_VERSION = "V2.31";
 
 // The live site (GitHub Pages) talks to the live Worker. The V2 test site
 // is served by its own Worker (wrangler.jsonc), so it talks to itself.
@@ -887,6 +888,7 @@ oms.addListener('unspiderfy', function(markers) {
     } else {
       releaseWakeLock();
     }
+    renderShareChip();
   });
 
   // Each "Show ..." box adds or removes one map layer. All start ticked
@@ -943,25 +945,24 @@ oms.addListener('unspiderfy', function(markers) {
       return;
     }
 
+    // V2.31: 📍 only re-centres (and restarts GPS if it had stopped). It
+    // used to toggle tracking too, so a tap to find yourself on the map
+    // quietly stopped your location being sent until the next tap.
     locateBtn.addEventListener('click', () => {
-      tracking = !tracking;
-      if (tracking) {
+      if (!tracking) {
+        tracking = true;
         map.locate({
           watch: true,
           enableHighAccuracy: true,
           maximumAge: 1000,
           timeout: 10000
         });
-        followMode = true;
-        if (lastLocation) {
-          map.setView(lastLocation, map.getZoom());
-        }
-        locateBtn.classList.add('locate-active');
-      } else {
-        map.stopLocate();
-        followMode = false;
-        locateBtn.classList.remove('locate-active');
       }
+      followMode = true;
+      if (lastLocation) {
+        map.setView(lastLocation, map.getZoom());
+      }
+      locateBtn.classList.add('locate-active');
     });
   }
   attachGpsButtonHandler();
@@ -1104,6 +1105,9 @@ oms.addListener('unspiderfy', function(markers) {
     maximumAge: 1000,
     timeout: 10000
   });
+  // V2.31: remember a refused location permission for the 📍 warning chip.
+  map.on("locationerror", e => { if (e.code === 1) gpsDenied = true; });
+  map.on("locationfound", () => { gpsDenied = false; });
 
   // ------------------------------------------------------------
   // 14. Add GPS button (bottom-right)
@@ -1268,8 +1272,9 @@ async function refreshLiveUsers() {
     if (replayMode) return;
     try {
         const res = await apiFetch("/location/all");
-        const { users } = await res.json();
-        renderLiveUsers(users, Date.now());
+        const { users, serverNow } = await res.json();
+        // V2.31: timestamps are the server's, so compare with its clock.
+        renderLiveUsers(users, serverNow || Date.now());
     } catch (err) {
         console.warn("Live user refresh failed:", err);
     }
@@ -2322,6 +2327,9 @@ function closeMenus() {
 function wireMenuBar() {
   const bar = document.getElementById("menu-bar");
   document.getElementById("app-version").textContent = APP_VERSION;
+  // V2.31: TEST badge on any copy that isn't the live GitHub Pages site,
+  // so testers can see which server (and device list) they're on.
+  if (WORKER_BASE !== LIVE_WORKER) document.body.classList.add("test-site");
   bar.querySelectorAll(".menu").forEach(menu => {
     menu.querySelector(".menu-btn").addEventListener("click", () => {
       const wasOpen = menu.classList.contains("open");
@@ -2720,6 +2728,62 @@ document.getElementById("pin-cancel").addEventListener("click", () => {
 // and team changes. The Worker keeps the real state; the menu bar badge
 // shows what's left, and tapping a timed badge locks again at once.
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// SHARE LOCATION PROMPT AND WARNING CHIP (V2.31)
+// ------------------------------------------------------------
+// Live Users only shows phones with Display → Share My Location on and a
+// GPS fix. After sign-in the app asks once; the 📍 chip in the menu bar
+// shows while this phone isn't sending its location.
+const shareDialog = document.getElementById("share-dialog");
+const shareChip = document.getElementById("share-chip");
+const SHARE_NO_FIX_MS = 60000; // sharing on but no GPS fix for this long
+
+function askToShareLocation() {
+  if (localStorage.getItem("shareLocation") === "true") return;
+  shareDialog.classList.remove("hidden");
+}
+
+document.getElementById("share-dialog-yes").addEventListener("click", () => {
+  shareDialog.classList.add("hidden");
+  const box = document.getElementById("shareLocationOptIn");
+  box.checked = true;
+  box.dispatchEvent(new Event("change")); // saves it and keeps the screen awake
+});
+document.getElementById("share-dialog-no").addEventListener("click", () => {
+  shareDialog.classList.add("hidden");
+});
+
+function shareProblem() {
+  if (localStorage.getItem("shareLocation") !== "true") return "off";
+  if (gpsDenied) return "denied";
+  if (Date.now() - lastLocationAt > SHARE_NO_FIX_MS) return "nofix";
+  return null;
+}
+
+function renderShareChip() {
+  const problem = replayMode ? null : shareProblem();
+  shareChip.classList.toggle("hidden", !problem);
+  shareChip.textContent = problem === "off" ? "📍 Off" : "📍 No GPS";
+  shareChip.dataset.problem = problem || "";
+}
+
+shareChip.addEventListener("click", e => {
+  e.stopPropagation();
+  const problem = shareChip.dataset.problem;
+  if (problem === "off") {
+    shareDialog.classList.remove("hidden");
+  } else if (problem === "denied") {
+    alert("This phone is blocking location for the app, so you won't show in Active Users. " +
+      "Allow location for this site (or the home-screen app) in your phone's settings, then reopen the app.");
+  } else if (problem === "nofix") {
+    alert("No GPS fix in the last minute, so you may not show in Active Users. " +
+      "Check location is on for this phone and the app, and try going outside or near a window.");
+  }
+});
+
+setInterval(renderShareChip, 5000);
+setTimeout(renderShareChip, 15000); // give GPS a moment before the first warning
+
 const adminBadge = document.getElementById("admin-badge");
 let adminUntil = 0;
 let adminPermanent = false;

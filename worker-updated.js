@@ -55,6 +55,8 @@ const LOCKOUT_MS = 15 * 60 * 1000;       // ...before a 15-minute lockout
 // A correct PIN unlocks admin actions on that device for 10 minutes from
 // entry (it doesn't extend with use). Ends early on lock or termination.
 const ADMIN_UNLOCK_MS = 10 * 60 * 1000;
+const REMOVED_KEEP_MS = 30 * DAY_MS;    // V2.31: removal history in Devices keeps
+const REMOVED_KEEP_MAX = 50;             // the last 30 days, at most 50 entries
 const AUTH_CACHE_MS = 60 * 1000;         // revocations apply within a minute
 
 // PHOTOS (V2.14): JPEGs attached to updates, kept in ALERTS_KV as
@@ -348,7 +350,11 @@ export class LiveUsersDO {
   const safeRecord = {
     ...existing,
     ...dataWithoutToken,
-    team: incomingTeam
+    team: incomingTeam,
+    // V2.31: the server's own time, not the phone's. A phone whose clock
+    // ran a few minutes slow looked more than 2 minutes old on arrival and
+    // was dropped from Live Users at once.
+    timestamp: Date.now()
   };
 
   await this.state.storage.put(recordKey, safeRecord);
@@ -400,7 +406,8 @@ export class LiveUsersDO {
         users.push(value);
       }
 
-      return cors(new Response(JSON.stringify({ users }), {
+      // serverNow lets each phone judge staleness without trusting its own clock.
+      return cors(new Response(JSON.stringify({ users, serverNow: now }), {
         headers: { "Content-Type": "application/json" }
       }));
     }
@@ -809,13 +816,26 @@ export class LiveUsersDO {
       case "/auth/list": {
         const list = await storage.list({ prefix: "dev:" });
         const devices = [...list.values()].map(publicView).sort((a, b) => b.lastSeen - a.lastSeen);
-        return Response.json({ devices });
+        const removed = ((await storage.get("removed")) || []).filter(r => now - r.at < REMOVED_KEEP_MS);
+        return Response.json({ devices, removed });
+      }
+      case "/auth/rename": {
+        const device = await storage.get("dev:" + body.id);
+        if (!device) return Response.json({ ok: false });
+        device.name = String(body.name || "").slice(0, 60) || device.name;
+        await storage.put("dev:" + device.id, device);
+        return Response.json({ ok: true });
       }
       case "/auth/action": {
         const device = await storage.get("dev:" + body.id);
         if (!device) return Response.json({ ok: false, error: "No such device" });
         if (body.action === "remove") {
           await storage.delete(["dev:" + device.id, "tok:" + device.tokenHash, "adm:" + device.id]);
+          // V2.31: keep a short history of removals (newest first, capped).
+          const removed = ((await storage.get("removed")) || [])
+            .filter(r => now - r.at < REMOVED_KEEP_MS);
+          removed.unshift({ name: device.name, created: device.created, at: now, by: body.by || "" });
+          await storage.put("removed", removed.slice(0, REMOVED_KEEP_MAX));
         } else if (body.action === "terminate") {
           device.revoked = true;
           device.admin = false; // re-enlisting doesn't bring admin back
@@ -906,6 +926,14 @@ async function handleRequest(request, env, ctx) {
       return json({ status: "error", error: "This device is not signed in", signin: true }, 401);
     }
 
+    // V2.31: a device's name in Devices follows its Profile name.
+    if (request.method === "POST" && url.pathname === "/auth/rename") {
+      const { name } = await request.json();
+      if (typeof name !== "string" || !name.trim()) return json({ status: "error", error: "Missing name" }, 400);
+      await authCall(env, "/auth/rename", { id: device.id, name: name.trim() });
+      return json({ status: "ok" });
+    }
+
     if (request.method === "GET" && url.pathname === "/auth/me") {
       return json({ status: "ok", device });
     }
@@ -949,7 +977,7 @@ async function handleRequest(request, env, ctx) {
         return json({ status: "ok", ...(await authCall(env, "/auth/list")), you: device.id });
       }
       if (url.pathname === "/devices/action") {
-        const result = await authCall(env, "/auth/action", { action, id });
+        const result = await authCall(env, "/auth/action", { action, id, by: device.name });
         authCache.clear();
         return result.ok ? json({ status: "ok" }) : json({ status: "error", error: result.error }, 400);
       }

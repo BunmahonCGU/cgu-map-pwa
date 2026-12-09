@@ -13,7 +13,7 @@ const signinPin = document.getElementById("signin-pin");
 const signinError = document.getElementById("signin-error");
 const signinNote = document.getElementById("signin-note");
 
-function deviceLabel() {
+function deviceLabel(name = signinName.value.trim()) {
   const ua = navigator.userAgent;
   const kind = /iPhone/.test(ua) ? "iPhone"
     : /iPad/.test(ua) ? "iPad"
@@ -21,9 +21,28 @@ function deviceLabel() {
     : /Macintosh/.test(ua) ? "Mac"
     : /Windows/.test(ua) ? "Windows"
     : "Browser";
-  const name = signinName.value.trim();
   return name ? `${name} (${kind})` : kind;
 }
+
+// V2.31: the device's name in Tools → Devices follows its Profile name.
+// Sent once when the name changes (and once for devices signed in before
+// V2.31), so it costs one small request per change.
+function syncDeviceName() {
+  const name = (localStorage.getItem("displayName") || "").trim();
+  if (!deviceToken || !name || localStorage.getItem("deviceNameSynced") === name) return;
+  apiFetch("/auth/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: deviceLabel(name) })
+  })
+    .then(res => res.json())
+    .then(data => {
+      if (data.status === "ok") localStorage.setItem("deviceNameSynced", name);
+    })
+    .catch(() => {}); // try again next time the app opens
+}
+document.getElementById("displayNameInput").addEventListener("blur", syncDeviceName);
+setTimeout(syncDeviceName, 5000);
 
 function showSignIn() {
   if (!signinOverlay.classList.contains("hidden")) return;
@@ -61,12 +80,14 @@ async function finishSignIn(path, body) {
     }
     deviceToken = data.token;
     try { localStorage.setItem("deviceToken", deviceToken); } catch (err) {}
+    try { localStorage.setItem("deviceNameSynced", name); } catch (err) {} // named at sign-in
     setAdminLeft(data.adminLeft || 0); // signing in with the PIN unlocks admin too
     signinOverlay.classList.add("hidden");
     signinCode.value = "";
     signinPin.value = "";
     refreshAlerts();
     if (window.liveUsersApi) liveUsersApi.refreshLiveUsers();
+    askToShareLocation(); // V2.31: Active Users needs Share My Location on
   } catch (err) {
     console.error("Sign-in failed:", err);
     signinError.textContent = "Couldn't reach the server — check your connection and try again.";
@@ -329,15 +350,41 @@ function joinedLabel(d) {
 
 let devicesYou = null; // this device's id, from the last list
 
+let devicesData = null; // last /devices/list answer (V2.31: search and sort redraw from it)
+const devicesSearch = document.getElementById("devices-search");
+const devicesSort = document.getElementById("devices-sort");
+const devicesCount = document.getElementById("devices-count");
+const devicesRemoved = document.getElementById("devices-removed");
+const devicesRemovedHead = document.getElementById("devices-removed-head");
+
 function loadDevices() {
   adminPost("Admin PIN for devices", "/devices/list", {}, data => {
     if (data.status !== "ok") {
       alert("Couldn't load devices: " + data.error);
       return;
     }
-    devicesList.innerHTML = "";
+    devicesData = data;
     devicesYou = data.you;
-    data.devices.forEach(d => {
+    renderDevices();
+  });
+}
+
+function renderDevices() {
+  const data = devicesData;
+  if (!data) return;
+  devicesList.innerHTML = "";
+  const all = data.devices;
+  const active = all.filter(d => d.state === "active").length;
+  const query = devicesSearch.value.trim().toLowerCase();
+  const sortBy = devicesSort.value;
+  const shown = all
+    .filter(d => !query || d.name.toLowerCase().includes(query))
+    .sort((a, b) => sortBy === "name" ? a.name.localeCompare(b.name)
+      : sortBy === "created" ? b.created - a.created
+      : b.lastSeen - a.lastSeen);
+  devicesCount.textContent = `${all.length} device${all.length === 1 ? "" : "s"} (${active} active)` +
+    (query ? ` · ${shown.length} match` + (shown.length === 1 ? "" : "es") : "");
+  shown.forEach(d => {
       const li = document.createElement("li");
       li.className = "device-row state-" + d.state;
       const info = document.createElement("div");
@@ -371,10 +418,25 @@ function loadDevices() {
 
       li.append(info, actions);
       devicesList.appendChild(li);
-    });
-    if (data.devices.length === 0) devicesList.textContent = "No devices yet.";
+  });
+  if (all.length === 0) devicesList.textContent = "No devices yet.";
+  else if (shown.length === 0) devicesList.textContent = "No devices match.";
+
+  // V2.31: removals in the last 30 days (at most 50), newest first.
+  const removed = data.removed || [];
+  devicesRemoved.innerHTML = "";
+  devicesRemovedHead.classList.toggle("hidden", removed.length === 0);
+  removed.forEach(r => {
+    const li = document.createElement("li");
+    li.className = "device-detail";
+    li.textContent = `${r.name} · removed ${formatDate(r.at)}` + (r.by ? ` by ${r.by}` : "") +
+      (r.created ? ` · had joined ${formatDate(r.created)}` : "");
+    devicesRemoved.appendChild(li);
   });
 }
+
+devicesSearch.addEventListener("input", renderDevices);
+devicesSort.addEventListener("change", renderDevices);
 
 function deviceAction(device, action, confirmText) {
   if (confirmText && !confirm(confirmText)) return;
