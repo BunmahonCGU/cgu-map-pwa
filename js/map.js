@@ -7,10 +7,15 @@ document.addEventListener("DOMContentLoaded", () => { initMap(); });
 
 let tracking = true;
 let lastLocation = null;
+// 📍 chip state (V2.31/V2.33). Kept up here, not inside initMap(), because
+// the chip code near the end of this file reads it.
 let gpsDenied = false;  // V2.31: the browser refused location permission
+let lastGPSFirstAt = 0;           // when this session's first position arrived
+let lastLocationAccepted = 0;     // last location update the Worker accepted
+let shareTurnedOnAt = 0;          // when Share My Location was last switched on
 let lastLocationAt = 0; // when lastLocation was last updated (ms)
 let map;
-const APP_VERSION = "V2.32";
+const APP_VERSION = "V2.33";
 
 // The live site (GitHub Pages) talks to the live Worker. The V2 test site
 // is served by its own Worker (wrangler.jsonc), so it talks to itself.
@@ -111,6 +116,12 @@ async function requestWakeLock() {
     }
   }
 
+  // V2.33: Share may have been switched off while this was still waiting
+  // (seen on iPhone); don't put the message back or keep the lock then.
+  if (localStorage.getItem("shareLocation") !== "true") {
+    releaseWakeLock();
+    return;
+  }
   if (nativeOk || videoOk) {
     updateWakeLockStatus("Screen: staying awake", "green");
   } else {
@@ -119,6 +130,7 @@ async function requestWakeLock() {
 }
 
 async function releaseWakeLock() {
+  updateWakeLockStatus("", ""); // V2.33: clear at once, before anything is awaited
   if (wakeLock) {
     try {
       await wakeLock.release();
@@ -889,6 +901,8 @@ oms.addListener('unspiderfy', function(markers) {
       releaseWakeLock();
     }
     shareTurnedOnAt = Date.now(); // V2.32: give the first send time before warning
+    // V2.33: send the last known position straight away rather than at the next 15 s tick.
+    if (shareOptIn.checked && lastLat !== null) sendLocationUpdate(lastLat, lastLng);
     renderShareChip();
   });
 
@@ -1001,7 +1015,7 @@ oms.addListener('unspiderfy', function(markers) {
     // LOCATION PUBLISHING (also feeds the desktop heartbeat below)
     // ===============================
     lastGPS = Date.now();
-    if (lastLat === null) lastGPSFirstAt = lastGPS; // V2.32: 📍 chip
+    if (!lastGPSFirstAt) lastGPSFirstAt = lastGPS; // 📍 chip
     lastLat = e.latlng.lat;
     lastLng = e.latlng.lng;
     // GPS can fire every second or two on a moving phone; cap sends so
@@ -1430,7 +1444,6 @@ let lastGPS = 0;
 let lastLat = null;
 let lastLng = null;
 let lastLocationSent = 0;
-let lastGPSFirstAt = 0; // V2.32: when this session's first position arrived
 
 const LOCATION_SEND_INTERVAL = 15000;  // min gap between GPS-driven sends
 const GPS_IDLE_THRESHOLD = 20000;      // no fix for this long -> heartbeat takes over
@@ -2338,7 +2351,15 @@ function wireMenuBar() {
     menu.querySelector(".menu-btn").addEventListener("click", () => {
       const wasOpen = menu.classList.contains("open");
       closeMenus();
-      if (!wasOpen) menu.classList.add("open");
+      if (!wasOpen) {
+        menu.classList.add("open");
+        // V2.33: every list starts level with its button's left edge; if
+        // that would run off the right of the screen, nudge it left to fit.
+        const drop = menu.querySelector(".menu-drop");
+        drop.style.left = "0px";
+        const overflow = drop.getBoundingClientRect().right - (window.innerWidth - 8);
+        if (overflow > 0) drop.style.left = -overflow + "px";
+      }
     });
   });
   document.addEventListener("click", e => {
@@ -2746,8 +2767,6 @@ const shareChip = document.getElementById("share-chip");
 const SHARE_FIRST_FIX_MS = 30000; // no position at all this long after opening
 const SHARE_SEND_FAIL_MS = 60000; // no accepted location send for this long
 const appOpenedAt = Date.now();
-let lastLocationAccepted = 0;     // last location update the Worker accepted
-let shareTurnedOnAt = 0;
 
 function askToShareLocation() {
   if (localStorage.getItem("shareLocation") === "true") return;
@@ -2768,7 +2787,7 @@ function shareProblem() {
   if (localStorage.getItem("shareLocation") !== "true") return "off";
   if (gpsDenied) return "denied";
   const now = Date.now();
-  if (lastLat === null) return now - appOpenedAt > SHARE_FIRST_FIX_MS ? "nofix" : null;
+  if (!lastGPSFirstAt) return now - appOpenedAt > SHARE_FIRST_FIX_MS ? "nofix" : null;
   // Sends start once there's a position; give the first one time to land.
   const since = Math.max(lastLocationAccepted, appOpenedAt, lastGPSFirstAt, shareTurnedOnAt);
   if (tracking && now - since > SHARE_SEND_FAIL_MS) return "notsent";
