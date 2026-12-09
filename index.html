@@ -488,7 +488,10 @@ body.replaying #menu-replay { display: none; }
   border-radius: 6px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.4);
 }
-.menu:last-of-type .menu-drop { left: auto; right: 0; }
+/* V2.32: the Tools list hangs from the menu bar's right edge (the bar is
+   its containing block), so the TEST tag and 📍 chip can't push it left. */
+.menu:last-of-type { position: static; }
+.menu:last-of-type .menu-drop { left: auto; right: 8px; top: calc(100% + 6px); }
 .menu.open .menu-drop { display: block; }
 .menu-drop label { display: block; padding: 5px 0; cursor: pointer; }
 .menu-drop input[type="checkbox"] { margin-right: 6px; }
@@ -1395,7 +1398,7 @@ body.replaying #checkcards-pages { padding-bottom: 190px; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/OverlappingMarkerSpiderfier-Leaflet/0.2.6/oms.min.js"></script>
 
-     <script src="js/map.js?v=47" defer></script>
+     <script src="js/map.js?v=48" defer></script>
      <script src="js/replay.js?v=7" defer></script>
      <script src="js/vendor/qrcode.js?v=1" defer></script>
      <script src="js/devices.js?v=6" defer></script>

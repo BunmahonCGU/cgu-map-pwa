@@ -10,7 +10,7 @@ let lastLocation = null;
 let gpsDenied = false;  // V2.31: the browser refused location permission
 let lastLocationAt = 0; // when lastLocation was last updated (ms)
 let map;
-const APP_VERSION = "V2.31";
+const APP_VERSION = "V2.32";
 
 // The live site (GitHub Pages) talks to the live Worker. The V2 test site
 // is served by its own Worker (wrangler.jsonc), so it talks to itself.
@@ -888,6 +888,7 @@ oms.addListener('unspiderfy', function(markers) {
     } else {
       releaseWakeLock();
     }
+    shareTurnedOnAt = Date.now(); // V2.32: give the first send time before warning
     renderShareChip();
   });
 
@@ -1000,6 +1001,7 @@ oms.addListener('unspiderfy', function(markers) {
     // LOCATION PUBLISHING (also feeds the desktop heartbeat below)
     // ===============================
     lastGPS = Date.now();
+    if (lastLat === null) lastGPSFirstAt = lastGPS; // V2.32: 📍 chip
     lastLat = e.latlng.lat;
     lastLng = e.latlng.lng;
     // GPS can fire every second or two on a moving phone; cap sends so
@@ -1428,6 +1430,7 @@ let lastGPS = 0;
 let lastLat = null;
 let lastLng = null;
 let lastLocationSent = 0;
+let lastGPSFirstAt = 0; // V2.32: when this session's first position arrived
 
 const LOCATION_SEND_INTERVAL = 15000;  // min gap between GPS-driven sends
 const GPS_IDLE_THRESHOLD = 20000;      // no fix for this long -> heartbeat takes over
@@ -1468,6 +1471,7 @@ function sendLocationUpdate(lat, lng) {
       if (data && data.token) {
         localStorage.setItem("locationToken", data.token);
       }
+      if (data && data.status === "ok") lastLocationAccepted = Date.now(); // V2.32: 📍 chip
       // An admin set this phone's team from Live Users: take it on as
       // this phone's Profile team.
       if (data && data.status === "ok" && typeof data.team === "string" &&
@@ -2736,7 +2740,14 @@ document.getElementById("pin-cancel").addEventListener("click", () => {
 // shows while this phone isn't sending its location.
 const shareDialog = document.getElementById("share-dialog");
 const shareChip = document.getElementById("share-chip");
-const SHARE_NO_FIX_MS = 60000; // sharing on but no GPS fix for this long
+// V2.32: a still phone gets no new GPS fixes (the heartbeat resends the
+// last one), so "no fix lately" is not a problem. Warn only if there's
+// been no position at all since the app opened, or sends are failing.
+const SHARE_FIRST_FIX_MS = 30000; // no position at all this long after opening
+const SHARE_SEND_FAIL_MS = 60000; // no accepted location send for this long
+const appOpenedAt = Date.now();
+let lastLocationAccepted = 0;     // last location update the Worker accepted
+let shareTurnedOnAt = 0;
 
 function askToShareLocation() {
   if (localStorage.getItem("shareLocation") === "true") return;
@@ -2756,14 +2767,18 @@ document.getElementById("share-dialog-no").addEventListener("click", () => {
 function shareProblem() {
   if (localStorage.getItem("shareLocation") !== "true") return "off";
   if (gpsDenied) return "denied";
-  if (Date.now() - lastLocationAt > SHARE_NO_FIX_MS) return "nofix";
+  const now = Date.now();
+  if (lastLat === null) return now - appOpenedAt > SHARE_FIRST_FIX_MS ? "nofix" : null;
+  // Sends start once there's a position; give the first one time to land.
+  const since = Math.max(lastLocationAccepted, appOpenedAt, lastGPSFirstAt, shareTurnedOnAt);
+  if (tracking && now - since > SHARE_SEND_FAIL_MS) return "notsent";
   return null;
 }
 
 function renderShareChip() {
   const problem = replayMode ? null : shareProblem();
   shareChip.classList.toggle("hidden", !problem);
-  shareChip.textContent = problem === "off" ? "📍 Off" : "📍 No GPS";
+  shareChip.textContent = problem === "off" ? "📍 Off" : problem === "notsent" ? "📍 Not sent" : "📍 No GPS";
   shareChip.dataset.problem = problem || "";
 }
 
@@ -2776,8 +2791,11 @@ shareChip.addEventListener("click", e => {
     alert("This phone is blocking location for the app, so you won't show in Active Users. " +
       "Allow location for this site (or the home-screen app) in your phone's settings, then reopen the app.");
   } else if (problem === "nofix") {
-    alert("No GPS fix in the last minute, so you may not show in Active Users. " +
+    alert("This phone hasn't found its location since the app opened, so you won't show in Active Users. " +
       "Check location is on for this phone and the app, and try going outside or near a window.");
+  } else if (problem === "notsent") {
+    alert("Your location hasn't reached the server for over a minute, so others may not see you in Active Users. " +
+      "Check your signal or Wi-Fi; it will clear by itself once a send gets through.");
   }
 });
 
