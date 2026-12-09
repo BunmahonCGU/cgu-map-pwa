@@ -15,7 +15,7 @@ let lastLocationAccepted = 0;     // last location update the Worker accepted
 let shareTurnedOnAt = 0;          // when Share My Location was last switched on
 let lastLocationAt = 0; // when lastLocation was last updated (ms)
 let map;
-const APP_VERSION = "V2.33";
+const APP_VERSION = "V2.34";
 
 // The live site (GitHub Pages) talks to the live Worker. The V2 test site
 // is served by its own Worker (wrangler.jsonc), so it talks to itself.
@@ -89,42 +89,42 @@ function updateWakeLockStatus(text, color) {
   }
 }
 
+// V2.34: the message shows "staying awake" straight away and turns red
+// only if both ways of keeping the screen on actually fail. iPhone
+// home-screen apps can keep the screen on without ever answering the
+// request, so no answer is not treated as failure. The two are tried
+// side by side so one that never answers doesn't hold up the other.
 async function requestWakeLock() {
-  let nativeOk = false;
-  let videoOk = false;
+  updateWakeLockStatus("Screen: staying awake", "green");
 
-  if ("wakeLock" in navigator) {
-    try {
-      wakeLock = await navigator.wakeLock.request("screen");
-      wakeLock.addEventListener("release", () => {
-        console.log("Wake Lock released");
-      });
-      console.log("Wake Lock acquired");
-      nativeOk = true;
-    } catch (err) {
-      console.warn("Wake Lock request failed:", err);
-    }
-  }
+  const native = ("wakeLock" in navigator)
+    ? navigator.wakeLock.request("screen").then(lock => {
+        wakeLock = lock;
+        lock.addEventListener("release", () => console.log("Wake Lock released"));
+        console.log("Wake Lock acquired");
+        // Share switched off while this was waiting: let go again.
+        if (localStorage.getItem("shareLocation") !== "true") releaseWakeLock();
+        return true;
+      }, err => {
+        console.warn("Wake Lock request failed:", err);
+        return false;
+      })
+    : Promise.resolve(false);
 
   const video = getNoSleepVideo();
-  if (video) {
-    try {
-      await video.play();
-      videoOk = true;
-    } catch (err) {
-      console.warn("NoSleep video play failed:", err);
-    }
-  }
+  const videoPlay = video
+    ? video.play().then(() => true, err => {
+        console.warn("NoSleep video play failed:", err);
+        return false;
+      })
+    : Promise.resolve(false);
 
-  // V2.33: Share may have been switched off while this was still waiting
-  // (seen on iPhone); don't put the message back or keep the lock then.
+  const [nativeOk, videoOk] = await Promise.all([native, videoPlay]);
   if (localStorage.getItem("shareLocation") !== "true") {
-    releaseWakeLock();
+    if (videoOk && video) video.pause();
     return;
   }
-  if (nativeOk || videoOk) {
-    updateWakeLockStatus("Screen: staying awake", "green");
-  } else {
+  if (!nativeOk && !videoOk) {
     updateWakeLockStatus("Screen: could not stay awake", "red");
   }
 }
